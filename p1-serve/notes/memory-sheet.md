@@ -37,3 +37,24 @@
 - **Total allocated (Vulkan0 + Host):** **1,306.33 MiB** (~1.28 GiB)
 - **Vulkan0 device reported total / free:** `8,446,248,960` B / `6,334,901,760` B (`6,041.43 MiB` free)
 - **File vs. Vulkan0 model buffer delta:** `807,694,464 - 799,862,912 = 7,831,552` B (~7.47 MiB metadata & tokenizer)
+
+## 4. KV-Scaling Measurements (`-np 1`, `Vulkan0`, `f16` KV)
+
+Measured via `llama serve -v` and `Get-Process llama` (`WorkingSet64` / `PrivateMemorySize64`).
+
+| `-c` (`n_ctx`) | `-np` | Predicted KV (MiB) | Log-reported KV (MiB) | Compute `Vulkan0` + `Host` (MiB) | Idle `WS_MiB` | Idle `Private_MiB` | Peak `WS_MiB` | Peak `Private_MiB` | Load Delta (WS / Private) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2048 | 1 | 64.00 | 64.00 | 66.01 + 18.02 | 1258 | 1265 | 1266 | 1272 | +8 / +7 MiB |
+| 4096 | 1 | 128.00 | 128.00 | 68.01 + 20.02 | 1326 | 1333 | 1334 | 1340 | +8 / +7 MiB |
+| 8192 | 1 | 256.00 | 256.00 | 72.01 + 24.02 | 1463 | 1470 | 1470 | 1477 | +7 / +7 MiB |
+
+### Key Takeaways
+
+- **Exact linear KV scaling:** Predicted and log-reported KV buffers match to the byte (`32 KiB/token` for `f16` K+V).
+- **Constant baseline overhead:** Fixed overhead (runtime + Vulkan driver) sits at `~149–150 MiB` above the logged `Vulkan0` + `Host` buffers (`1265 - 1116.33 = 148.67 MiB` at `2048`; `1333 - 1184.33 = 148.67 MiB` at `4096`; `1470 - 1320.33 = 149.67 MiB` at `8192`).
+- **Scaling deltas match buffers:**
+  - `2048 → 4096`: `+64 MiB` KV + `+4 MiB` compute = **`+68 MiB`** (measured `Private_MiB`: `+68 MiB`).
+  - `4096 → 8192`: `+128 MiB` KV + `+8 MiB` compute = **`+136 MiB`** (measured `Private_MiB`: `+137 MiB`).
+- **Flat load bump:** Active decoding adds only **`+7 MiB` Private** across all three context sizes because KV and compute buffers are pre-allocated at startup.
+- **Logs & process note:** Binary runs as `llama serve` (process name `llama`); `-v` prints buffer allocations, while `-lv 2` suppresses them.
+- **Idle working-set trimming:** On tight host RAM, Windows can trim idle `WS_MiB` down drastically (observed `34 MiB` while `Private_MiB` stayed at `1265 MiB`); `Private_MiB` is the reliable committed-memory metric.
